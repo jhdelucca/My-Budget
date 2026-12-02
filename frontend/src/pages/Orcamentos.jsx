@@ -4,20 +4,39 @@ import Modal from '../components/Modal';
 import { brl, MESES, nomeMes } from '../utils/format';
 
 const hoje = new Date();
-const vazio = {
-  nome_categoria: '',
-  limite_mensal: '',
-  mes: String(hoje.getMonth() + 1).padStart(2, '0'),
-  ano: String(hoje.getFullYear()),
-};
+const mesAtual = String(hoje.getMonth() + 1).padStart(2, '0');
+const anoAtual = String(hoje.getFullYear());
+
+// Mês anterior (para pré-selecionar como origem na replicação).
+const dAnt = new Date(hoje.getFullYear(), hoje.getMonth() - 1, 1);
+const mesAnterior = String(dAnt.getMonth() + 1).padStart(2, '0');
+const anoAnterior = String(dAnt.getFullYear());
+
+const anos = [Number(anoAtual) - 1, Number(anoAtual), Number(anoAtual) + 1].map(String);
+
+const vazio = { nome_categoria: '', limite_mensal: '', mes: mesAtual, ano: anoAtual };
 
 export default function Orcamentos() {
   const [lista, setLista] = useState([]);
   const [carregando, setCarregando] = useState(true);
+
+  // Modal de criar/editar/duplicar
   const [aberto, setAberto] = useState(false);
+  const [tituloForm, setTituloForm] = useState('Novo orçamento');
   const [form, setForm] = useState(vazio);
   const [editId, setEditId] = useState(null);
   const [erro, setErro] = useState('');
+
+  // Modal de replicar mês inteiro
+  const [repAberto, setRepAberto] = useState(false);
+  const [repForm, setRepForm] = useState({
+    origemMes: mesAnterior,
+    origemAno: anoAnterior,
+    destinoMes: mesAtual,
+    destinoAno: anoAtual,
+  });
+  const [repErro, setRepErro] = useState('');
+  const [repSalvando, setRepSalvando] = useState(false);
 
   async function carregar() {
     setCarregando(true);
@@ -33,6 +52,7 @@ export default function Orcamentos() {
   function abrirNovo() {
     setForm(vazio);
     setEditId(null);
+    setTituloForm('Novo orçamento');
     setErro('');
     setAberto(true);
   }
@@ -45,6 +65,21 @@ export default function Orcamentos() {
       ano: o.ano,
     });
     setEditId(o.id);
+    setTituloForm('Editar orçamento');
+    setErro('');
+    setAberto(true);
+  }
+
+  // Duplicar: copia categoria + limite, mas com o mês ATUAL pré-selecionado e sem id (cria novo).
+  function abrirDuplicar(o) {
+    setForm({
+      nome_categoria: o.nome_categoria,
+      limite_mensal: o.limite_mensal,
+      mes: mesAtual,
+      ano: anoAtual,
+    });
+    setEditId(null);
+    setTituloForm('Duplicar orçamento');
     setErro('');
     setAberto(true);
   }
@@ -75,17 +110,70 @@ export default function Orcamentos() {
     carregar();
   }
 
+  function onRepChange(e) {
+    setRepForm({ ...repForm, [e.target.name]: e.target.value });
+  }
+
+  // Replica todos os orçamentos de um mês/ano para outro (pulando categorias que já existem no destino).
+  async function replicar(e) {
+    e.preventDefault();
+    setRepErro('');
+
+    const origem = lista.filter(
+      (o) => o.mes === repForm.origemMes && o.ano === repForm.origemAno
+    );
+    if (origem.length === 0) {
+      setRepErro('Não há orçamentos no mês de origem selecionado.');
+      return;
+    }
+
+    const jaExistem = new Set(
+      lista
+        .filter((o) => o.mes === repForm.destinoMes && o.ano === repForm.destinoAno)
+        .map((o) => o.nome_categoria.toLowerCase())
+    );
+    const aCriar = origem.filter((o) => !jaExistem.has(o.nome_categoria.toLowerCase()));
+
+    if (aCriar.length === 0) {
+      setRepErro('Todas essas categorias já existem no mês de destino.');
+      return;
+    }
+
+    setRepSalvando(true);
+    try {
+      for (const o of aCriar) {
+        await api.post('/orcamentos', {
+          nome_categoria: o.nome_categoria,
+          limite_mensal: o.limite_mensal,
+          mes: repForm.destinoMes,
+          ano: repForm.destinoAno,
+        });
+      }
+      setRepAberto(false);
+      carregar();
+    } catch (err) {
+      setRepErro(err.response?.data?.error || 'Erro ao replicar.');
+    } finally {
+      setRepSalvando(false);
+    }
+  }
+
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-bold">Orçamentos</h1>
-        <button className="btn-primary" onClick={abrirNovo}>
-          + Novo orçamento
-        </button>
+        <div className="flex gap-2">
+          <button className="btn-secondary" onClick={() => { setRepErro(''); setRepAberto(true); }}>
+            ⧉ Replicar mês
+          </button>
+          <button className="btn-primary" onClick={abrirNovo}>
+            + Novo orçamento
+          </button>
+        </div>
       </div>
 
       {carregando ? (
-        <p className="text-slate-500">Carregando...</p>
+        <p className="text-slate-500 dark:text-slate-400">Carregando...</p>
       ) : lista.length === 0 ? (
         <p className="text-sm text-slate-500 dark:text-slate-400">Nenhum orçamento cadastrado ainda.</p>
       ) : (
@@ -109,14 +197,20 @@ export default function Orcamentos() {
                   </td>
                   <td className="px-4 py-3 text-right">{brl(o.limite_mensal)}</td>
                   <td className="px-4 py-3 text-right">{brl(o.total_gasto)}</td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="whitespace-nowrap px-4 py-3 text-right">
                     <button
-                      className="mr-2 text-brand-600 hover:underline"
+                      className="mr-2 text-brand-600 hover:underline dark:text-brand-400"
+                      onClick={() => abrirDuplicar(o)}
+                    >
+                      Duplicar
+                    </button>
+                    <button
+                      className="mr-2 text-brand-600 hover:underline dark:text-brand-400"
                       onClick={() => abrirEdicao(o)}
                     >
                       Editar
                     </button>
-                    <button className="text-red-600 hover:underline" onClick={() => excluir(o.id)}>
+                    <button className="text-red-600 hover:underline dark:text-red-400" onClick={() => excluir(o.id)}>
                       Excluir
                     </button>
                   </td>
@@ -127,13 +221,14 @@ export default function Orcamentos() {
         </div>
       )}
 
-      <Modal
-        open={aberto}
-        title={editId ? 'Editar orçamento' : 'Novo orçamento'}
-        onClose={() => setAberto(false)}
-      >
+      {/* Modal criar / editar / duplicar */}
+      <Modal open={aberto} title={tituloForm} onClose={() => setAberto(false)}>
         <form onSubmit={salvar} className="space-y-4">
-          {erro && <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{erro}</div>}
+          {erro && (
+            <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-400">
+              {erro}
+            </div>
+          )}
 
           <div>
             <label className="label">Categoria</label>
@@ -184,6 +279,63 @@ export default function Orcamentos() {
             </button>
             <button type="submit" className="btn-primary">
               Salvar
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal replicar mês inteiro */}
+      <Modal open={repAberto} title="Replicar orçamentos de um mês" onClose={() => setRepAberto(false)}>
+        <form onSubmit={replicar} className="space-y-4">
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            Copia todos os orçamentos de um mês para outro (sem mexer no original). Categorias que já
+            existirem no destino são ignoradas.
+          </p>
+
+          {repErro && (
+            <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-400">
+              {repErro}
+            </div>
+          )}
+
+          <div>
+            <p className="label">De (origem)</p>
+            <div className="grid grid-cols-2 gap-3">
+              <select name="origemMes" className="input" value={repForm.origemMes} onChange={onRepChange}>
+                {MESES.map((m) => (
+                  <option key={m.valor} value={m.valor}>{m.nome}</option>
+                ))}
+              </select>
+              <select name="origemAno" className="input" value={repForm.origemAno} onChange={onRepChange}>
+                {anos.map((a) => (
+                  <option key={a} value={a}>{a}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <p className="label">Para (destino)</p>
+            <div className="grid grid-cols-2 gap-3">
+              <select name="destinoMes" className="input" value={repForm.destinoMes} onChange={onRepChange}>
+                {MESES.map((m) => (
+                  <option key={m.valor} value={m.valor}>{m.nome}</option>
+                ))}
+              </select>
+              <select name="destinoAno" className="input" value={repForm.destinoAno} onChange={onRepChange}>
+                {anos.map((a) => (
+                  <option key={a} value={a}>{a}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" className="btn-secondary" onClick={() => setRepAberto(false)}>
+              Cancelar
+            </button>
+            <button type="submit" className="btn-primary" disabled={repSalvando}>
+              {repSalvando ? 'Replicando...' : 'Replicar'}
             </button>
           </div>
         </form>
