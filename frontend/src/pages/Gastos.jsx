@@ -1,9 +1,14 @@
 import { useEffect, useState } from 'react';
 import api from '../api/client';
 import Modal from '../components/Modal';
-import { brl, dataBR } from '../utils/format';
+import { brl, dataBR, MESES } from '../utils/format';
 
-const hojeISO = new Date().toISOString().slice(0, 10);
+const hoje = new Date();
+const hojeISO = hoje.toISOString().slice(0, 10);
+const mesAtual = String(hoje.getMonth() + 1).padStart(2, '0');
+const anoAtual = String(hoje.getFullYear());
+const anosFiltro = [Number(anoAtual) - 1, Number(anoAtual), Number(anoAtual) + 1].map(String);
+
 const vazio = {
   nome_gasto: '',
   valor: '',
@@ -19,6 +24,8 @@ export default function Gastos() {
   const [carregando, setCarregando] = useState(true);
 
   // filtros / ordenação
+  const [filtroMes, setFiltroMes] = useState(mesAtual); // mês atual pré-selecionado
+  const [filtroAno, setFiltroAno] = useState(anoAtual);
   const [busca, setBusca] = useState('');
   const [filtroOrcamento, setFiltroOrcamento] = useState('');
   const [filtroCentro, setFiltroCentro] = useState('');
@@ -40,6 +47,8 @@ export default function Gastos() {
   async function carregarGastos() {
     setCarregando(true);
     const params = { ordenarPor, ordem };
+    if (filtroMes) params.mes = filtroMes;
+    if (filtroAno) params.ano = filtroAno;
     if (busca) params.busca = busca;
     if (filtroOrcamento) params.orcamento_id = filtroOrcamento;
     if (filtroCentro) params.centro_custo_id = filtroCentro;
@@ -56,7 +65,7 @@ export default function Gastos() {
     const t = setTimeout(carregarGastos, 250); // debounce da busca
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [busca, filtroOrcamento, filtroCentro, ordenarPor, ordem]);
+  }, [filtroMes, filtroAno, busca, filtroOrcamento, filtroCentro, ordenarPor, ordem]);
 
   function abrirNovo() {
     setForm(vazio);
@@ -113,6 +122,11 @@ export default function Gastos() {
   const seta = (coluna) => (ordenarPor === coluna ? (ordem === 'asc' ? ' ▲' : ' ▼') : '');
   const total = lista.reduce((s, g) => s + g.valor, 0);
 
+  // Orçamentos que aparecem no filtro: só os do mês/ano selecionados.
+  const orcamentosDoMes = orcamentos.filter(
+    (o) => (!filtroMes || o.mes === filtroMes) && (!filtroAno || o.ano === filtroAno)
+  );
+
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between">
@@ -129,31 +143,81 @@ export default function Gastos() {
       )}
 
       {/* Filtros */}
-      <div className="card grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <input
-          className="input"
-          placeholder="Buscar por nome..."
-          value={busca}
-          onChange={(e) => setBusca(e.target.value)}
-        />
-        <select className="input" value={filtroOrcamento} onChange={(e) => setFiltroOrcamento(e.target.value)}>
-          <option value="">Todos os orçamentos</option>
-          {orcamentos.map((o) => (
-            <option key={o.id} value={o.id}>
-              {o.nome_categoria} ({o.mes}/{o.ano})
-            </option>
-          ))}
-        </select>
-        <select className="input" value={filtroCentro} onChange={(e) => setFiltroCentro(e.target.value)}>
-          <option value="">Todos os centros</option>
-          {centros.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.nome}
-            </option>
-          ))}
-        </select>
-        <div className="flex items-center justify-end text-sm text-slate-500 dark:text-slate-400">
-          Total: <span className="ml-2 text-base font-semibold text-slate-800 dark:text-slate-100">{brl(total)}</span>
+      <div className="card space-y-3">
+        {/* Filtro principal: período */}
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div>
+            <label className="label">Mês</label>
+            <select
+              className="input"
+              value={filtroMes}
+              onChange={(e) => {
+                setFiltroMes(e.target.value);
+                setFiltroOrcamento(''); // o orçamento selecionado pode não existir no novo mês
+              }}
+            >
+              <option value="">Todos os meses</option>
+              {MESES.map((m) => (
+                <option key={m.valor} value={m.valor}>
+                  {m.nome}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="label">Ano</label>
+            <select
+              className="input"
+              value={filtroAno}
+              onChange={(e) => {
+                setFiltroAno(e.target.value);
+                setFiltroOrcamento('');
+              }}
+            >
+              {anosFiltro.map((a) => (
+                <option key={a} value={a}>
+                  {a}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="label">Orçamento</label>
+            <select className="input" value={filtroOrcamento} onChange={(e) => setFiltroOrcamento(e.target.value)}>
+              <option value="">Todos</option>
+              {orcamentosDoMes.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.nome_categoria}
+                  {!filtroMes ? ` (${o.mes}/${o.ano})` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="label">Centro de custo</label>
+            <select className="input" value={filtroCentro} onChange={(e) => setFiltroCentro(e.target.value)}>
+              <option value="">Todos</option>
+              {centros.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.nome}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Busca + total */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <input
+            className="input"
+            placeholder="Buscar por nome..."
+            value={busca}
+            onChange={(e) => setBusca(e.target.value)}
+          />
+          <div className="flex items-center justify-end text-sm text-slate-500 dark:text-slate-400">
+            Total do filtro:
+            <span className="ml-2 text-base font-semibold text-slate-800 dark:text-slate-100">{brl(total)}</span>
+          </div>
         </div>
       </div>
 
